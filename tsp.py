@@ -359,7 +359,7 @@ def gibb_sampl_under_parametrized_sampling(info):
         for i in range(d):
             start = time.time()
             #alpha = R_centered.shape[0] if info['ml_or_bs'] == 'bayesian' else 1
-            alpha = R_centered.shape[0]  # we need to correct by this alpha to get a correct imputation
+            alpha = ns  # nbr of seen rows of column i, we need to correct by this alpha to get a correct imputation (R_centered is not refreshed at every column)
             X, _ = impute_matrix_under_parametrized_sampling(X, mean, Q * alpha, M, i, sampling)
             #X, _ = impute_matrix_under_parametrized(X, Q, M, i)  #  faster
             #print("stopppp")
