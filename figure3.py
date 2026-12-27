@@ -13,6 +13,9 @@ from scipy.sparse.linalg import LinearOperator, cg
 from sklearn.linear_model import BayesianRidge, Ridge
 import pandas as pd
 from pathlib import Path
+import json, os, platform, shutil, subprocess
+from datetime import datetime
+import scipy, sklearn
 
 
 
@@ -23,7 +26,15 @@ np.random.seed(54321)
 
 
 
-def time_comparison_high_dimensional_cleaned():
+
+def time_comparison_high_dimensional_cleaned(out_dir="results/experiment_3_gaussian", rep=20, n_test=1000):
+    # results/ is not under git: never write into a folder that already holds results
+    folder = Path(out_dir)
+    if folder.exists() and any(folder.iterdir()):
+        raise FileExistsError(f"{folder} is not empty, choose a new out_dir")
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.copy(__file__, folder / "figure3_used.py")  # exact script of this run
+    start_stamp = datetime.now().isoformat(timespec='seconds')
     print("Suppose d>n")
     print("\n\nstarting plot some graph 2(). In this function we go through the probabilities\n")
     #list_n = [300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000]
@@ -42,17 +53,14 @@ def time_comparison_high_dimensional_cleaned():
     lbd = 1.01 + 0.0
     #print("sqrt n ", np.sqrt(n), "n ** (3/4) / n", (n ** (3/4)) / n)
     #print("n ** (3/4)", n ** (3/4))
-    X_orig = np.random.randint(-9, 9, size=(n, d)) + 0.0
-    X_orig = np.random.rand(n, d) + 0.0
-    print(X_orig.dtype)
-    print("max min ")
-    mean = np.mean(X_orig, axis=0)
-    std = np.std(X_orig, axis=0)
-    # Standardize
-    X = (X_orig - mean) / std
-    X = X_orig
-    X = X / np.sqrt(n)  # normalization, so that X.T @ X is the true covariance matrix, and the result should not explode
-    
+    # Gaussian data, same random mean and covariance as thesis Fig. 2 (until 2 Dec 2026: Uniform[0,1] entries, see git e97c31f)
+    mean_true = np.random.rand(d)
+    C = np.random.rand(d, d)
+    cov_true = C.T @ C + np.eye(d) * 0.1
+    X_all = np.random.multivariate_normal(mean_true, cov_true, size=n + n_test)
+    X_all = (X_all - mean_true) / np.sqrt(n)  # true mean removed; normalization so that X.T @ X is close to the covariance
+    X, X_test = X_all[:n], X_all[n:]  # X_test: held-out sample from the same Gaussian, never seen by the methods
+
     exponent = (n ** (3/4)) / n
     p_miss = 0.6  # prob miss
     M = np.random.binomial(n=1, p=p_miss, size= (n, d))
@@ -64,14 +72,18 @@ def time_comparison_high_dimensional_cleaned():
 
     X_nan = X.copy()
     X_nan[M==1] = np.nan
+    # complete data actually used (already centred and / sqrt(n)), mask (1 = missing), held-out set; a run with d columns uses the first d columns
+    np.savez_compressed(folder / "data.npz", X=X, M=M, X_test=X_test, mean_true=mean_true, cov_true=cov_true)
     R = 2
     tsp_switch = False
     intercept_switch = True
     df = pd.DataFrame(columns=['p_seen', 'time_my', 'time_skl', 'time_bsl'])
     list_df = []
-    rep = 20
     time_my_array = np.zeros((rep, len(list_d)))
     time_skl_array = np.zeros((rep, len(list_d)))
+    max_diff = np.zeros((rep, len(list_d)))   # max |GSI-KF - ICE| over all entries
+    load_1min = np.zeros((rep, len(list_d)))  # machine load average when each run starts
+    imputations = {}                          # X, M are the same in every rep, so the outputs of rep 0 are kept
     for r in range(rep):
         print("\n\nREPETITION: ", r, "\n")
         df = pd.DataFrame(columns=['p_seen', 'time_my', 'time_skl', 'time_bsl'])
@@ -104,6 +116,7 @@ def time_comparison_high_dimensional_cleaned():
             info_dic_baseline = copy.deepcopy(info_dic)
             info_dic_baseline['tsp'] = False
 
+            load_1min[r, k] = os.getloadavg()[0]
             start_time_gibb_sampl = time.time()
             X_my = gibb_sampl_sampling(info_dic)
             end_time_gibb_sampl = time.time()
@@ -120,7 +133,13 @@ def time_comparison_high_dimensional_cleaned():
             t_skl = end_skl - start_skl  # total time iterative imputer ridge
             print("current dimension ", d_k)
             print(f"Elapsed time no 4 iterative imputer Ridge Reg prec: {end_skl - start_skl:.4f} seconds\n\n")
-            np.testing.assert_allclose(X_my, res_skl)  ## TESTING IF OUTPUT IS THE SAME
+            max_diff[r, k] = np.max(np.abs(X_my - res_skl))
+            if r == 0:
+                imputations[f"gsi_kf_d{d_k}"] = X_my
+                imputations[f"ice_d{d_k}"] = res_skl
+            # TESTING IF OUTPUT IS THE SAME: checked, not asserted, so that a long run is never lost (max_diff is saved)
+            if max_diff[r, k] > 1e-6 * np.abs(res_skl).max():
+                print(f"WARNING: GSI-KF and ICE differ by {max_diff[r, k]:.2e} at d = {d_k}")
             print("END SKL,\n\n START BASELINE")
             start_baseline = time.time()   # tic
             #res4 = ice4.fit_transform(X_nan[0:n_j, 0:d_i])
@@ -158,16 +177,34 @@ def time_comparison_high_dimensional_cleaned():
         time_skl_array[j, :] = list_df[j]['time_skl']
     print(time_my_array)
     print(time_skl_array)
-    folder = Path("results/experiment_3")
-    folder.mkdir(parents=True, exist_ok=True)
-    np.save("results/experiment_3/time_my_array.npy", time_my_array)
-    np.save("results/experiment_3/time_skl_array.npy", time_skl_array)
-    np.save("results/experiment_3/list_d.npy", np.array(list_d))
-    np.save("results/experiment_3/size.npy", np.array([n]))
-    np.save("results/experiment_3/dim.npy", np.array([d]))
-    np.save("results/experiment_3/R.npy", np.array([R]))
-    np.save("results/experiment_3/rep.npy", np.array([rep]))
-    np.save("results/experiment_3/prob_miss.npy", np.array([p_miss]))
+    np.save(folder / "time_my_array.npy", time_my_array)
+    np.save(folder / "time_skl_array.npy", time_skl_array)
+    np.save(folder / "list_d.npy", np.array(list_d))
+    np.save(folder / "size.npy", np.array([n]))
+    np.save(folder / "dim.npy", np.array([d]))
+    np.save(folder / "R.npy", np.array([R]))
+    np.save(folder / "rep.npy", np.array([rep]))
+    np.save(folder / "prob_miss.npy", np.array([p_miss]))
+    np.save(folder / "max_diff.npy", max_diff)
+    np.save(folder / "load_1min.npy", load_1min)
+    np.savez_compressed(folder / "imputations.npz", **imputations)
+
+    meta = {'n': n, 'n_test': n_test, 'list_d': list_d, 'p_miss': p_miss, 'lbd': lbd, 'R': R, 'rep': rep, 'seed': 54321,
+            'data': 'N(mean_true, cov_true), mean_true ~ U[0,1]^d, cov_true = C.T C + 0.1 I with C ~ U[0,1]^(d x d) (as thesis Fig. 2); '
+                    'true mean removed, divided by sqrt(n); X (n rows) and X_test (n_test rows, held-out, used by figure3_bayesian_ridge.py) '
+                    'from one draw; X and M reused in every rep',
+            'max_diff': 'max |GSI-KF - ICE| over all entries, per rep and d (both deterministic: same imputation up to rounding)',
+            'GSI-KF': 'tsp.gibb_sampl_sampling (d > n branch), sampling=False, initial_strategy constant, intercept True',
+            'ICE': 'IterativeImputer(Ridge(alpha=lbd, fit_intercept=True), imputation_order=roman, max_iter=R, initial_strategy=constant)',
+            'timer': 'time.time() around one call, total over R sweeps (plot_fig_3 divides by R)',
+            'start': start_stamp, 'end': datetime.now().isoformat(timespec='seconds'),
+            'git': subprocess.run(['git', 'describe', '--always', '--dirty'], capture_output=True, text=True).stdout.strip(),
+            'versions': {'python': platform.python_version(), 'numpy': np.__version__, 'scipy': scipy.__version__, 'sklearn': sklearn.__version__},
+            'threads': {v: os.environ.get(v) for v in ['VECLIB_MAXIMUM_THREADS', 'OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS']},
+            'cpu': subprocess.run(['sysctl', '-n', 'machdep.cpu.brand_string'], capture_output=True, text=True).stdout.strip(),
+            'platform': platform.platform()}
+    with open(folder / "metadata.json", "w") as f:
+        json.dump(meta, f, indent=1)
 
 
 
