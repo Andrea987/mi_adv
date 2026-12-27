@@ -86,7 +86,7 @@ def flip_matrix_manual(M):
 def swm_formula(Q, U, c):
     # sherman woodbury morrison formula
     # compute the inverse of (Q + c*U.T@U)ˆ(-1)
-    if U.ndim == 1 or U.shape[0] == 1 or U.shape[1] == 1:
+    if U.ndim == 1:  # a matrix with one column uses the general formula below: the rank-one formula needs an exactly symmetric Q
         #print("rk 1 modification")
         ret = rk_1_update_inverse(Q, U, c)
     else:
@@ -128,7 +128,9 @@ def swm_formula(Q, U, c):
         #print("sol ", sol)
         #print("trial ", (np.eye(m) / c + w @ U) @ sol)
         #print("w", w)
-        ret = Q - w.T @ sol # the identity should be cancelled, it is just to mitigate the numerical errors but it shouldn't be there
+        # Woodbury: Q - (Q U) (I/c + U^T Q U)^(-1) (U^T Q). It was Q - w.T @ sol, with w.T = Q^T U: equal to Q U only if Q
+        # is exactly symmetric, and Q is symmetric only up to rounding, an error that then grew at every update (fix of 5 Dec 2026)
+        ret = Q - (Q @ U) @ sol
     return ret
 
 

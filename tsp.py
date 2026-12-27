@@ -596,19 +596,20 @@ def gibb_sampl_over_parametrized_sampling(info):
                 current_mask = M[:,(i+1)] if i<d-1 else M[:, 0]
                 
                 
-                K_centered_reg_inv = swm_formula(K_centered_reg_inv, v_to_add, 1.0)
-                K_centered_reg_inv = swm_formula(K_centered_reg_inv, v_to_remove, -1.0)
-                K_centered_reg_inv = swm_formula(K_centered_reg_inv, u * np.sqrt(m_K_m), -1.0)
-                U = np.array([K_m, u]).T
-                K_centered_reg_inv = update_inverse_rk2_sym(K_centered_reg_inv, U)  # now we should have K_reg_inv = (K + lbd Id)^(-1)
+                if not sampling:  # the inverse gives the conditional mean only, the draws use the solve with the seen block
+                    K_centered_reg_inv = swm_formula(K_centered_reg_inv, v_to_add, 1.0)
+                    K_centered_reg_inv = swm_formula(K_centered_reg_inv, v_to_remove, -1.0)
+                    K_centered_reg_inv = swm_formula(K_centered_reg_inv, u * np.sqrt(m_K_m), -1.0)
+                    U = np.array([K_m, u]).T
+                    K_centered_reg_inv = update_inverse_rk2_sym(K_centered_reg_inv, U)  # now we should have K_reg_inv = (K + lbd Id)^(-1)
 
                 K = K + np.outer(v_to_add, v_to_add) - np.outer(v_to_remove, v_to_remove)
                 K_centered, K_m, m_K_m = make_centered_kernel_matrix(K, current_mask) if intercept else (K, np.zeros(n), 0)
                 K_centered_reg = K_centered + np.eye(n) * lbd
-                U = np.array([K_m, -u]).T
-
-                K_centered_reg_inv = swm_formula(K_centered_reg_inv, u * np.sqrt(m_K_m), 1.0)
-                K_centered_reg_inv = update_inverse_rk2_sym(K_centered_reg_inv, U)
+                if not sampling:
+                    U = np.array([K_m, -u]).T
+                    K_centered_reg_inv = swm_formula(K_centered_reg_inv, u * np.sqrt(m_K_m), 1.0)
+                    K_centered_reg_inv = update_inverse_rk2_sym(K_centered_reg_inv, U)
 
 
                 #K_centered_reg_test2 = compute_centered_kernel_matrix_regulirized_manually(K, current_mask, lbd)

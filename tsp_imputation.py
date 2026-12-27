@@ -245,7 +245,7 @@ def impute_matrix_over_parametrized_sampling(X, m, K ,K_inv, lbd, idx, sampling,
     K_inv_MS = K_inv[m == 1][:, m == 0]  # (n_m, n_s)
     if K_inv_MS.ndim == 1:
         K_inv_MS = np.array([K_inv_MS])
-    if n_m < n_s:  # not many missing components 
+    if n_m < n_s and not sampling:  # not many missing components (the draws need the solve with K_SS anyway, for the variance)
         #print("less miss components that seen")
         #print("n_m < n_s")
         #print("M \n", M)
